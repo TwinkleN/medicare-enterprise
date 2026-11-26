@@ -1,0 +1,11 @@
+{
+  "name": "medicare-enterprise",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Enterprise healthcare management application",
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/index.js"
+  }
+}
