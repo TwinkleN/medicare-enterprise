@@ -74,10 +74,7 @@ export const searchPatients = ({
         const searchTerm = search.toLowerCase().trim();
 
         result = result.filter(patient =>
-            patient.name
-                .toLowerCase()
-                .split(/\s+/)
-                .some(namePart => namePart === searchTerm)
+            patient.name.toLowerCase().includes(searchTerm)
         );
     }
 
