@@ -54,6 +54,22 @@ export const fetchPatients = createAsyncThunk<
   }
 );
 
+export const createPatient = createAsyncThunk<
+  Patient,
+  Omit<Patient, "id">,
+  { rejectValue: string }
+>("patients/createPatient", async (patientData, { rejectWithValue }) => {
+  try {
+    const response = await apiClient.post<{ data: Patient }>(
+      "/patients",
+      patientData
+    );
+
+    return response.data.data;
+  } catch {
+    return rejectWithValue("Failed to create patient");
+  }
+});
 
 const patientSlice = createSlice({
   name: "patients",
