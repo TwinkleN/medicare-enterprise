@@ -1,8 +1,8 @@
 
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import axios from "axios";
 import apiClient from "../../services/apiClient";
 import type { Patient, PatientResponse } from "../../types/patient";
-
 
 interface PatientQuery {
   search?: string;
@@ -22,6 +22,27 @@ interface PatientState {
   totalPages: number;
 }
 
+interface UpdatePatientPayload {
+  id: number;
+  patientData: Omit<Patient, "id">;
+}
+
+interface ApiErrorResponse {
+  message?: string;
+}
+
+/**
+ * Extracts a useful error message from an API error.
+ * Falls back to a safe message when the server provides none.
+ */
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError<ApiErrorResponse>(error)) {
+    return error.response?.data?.message ?? fallback;
+  }
+
+  return fallback;
+};
+
 const initialState: PatientState = {
   patients: [],
   loading: false,
@@ -32,28 +53,27 @@ const initialState: PatientState = {
   totalPages: 0,
 };
 
-// Fetch patients from backend
-
+// Fetch patients from the backend.
 export const fetchPatients = createAsyncThunk<
   PatientResponse,
   PatientQuery | void,
   { rejectValue: string }
->(
-  "patients/fetchPatients",
-  async (params, { rejectWithValue }) => {
-    try {
-      const response = await apiClient.get<PatientResponse>(
-        "/patients",
-        { params }
-      );
+>("patients/fetchPatients", async (params, { rejectWithValue }) => {
+  try {
+    const response = await apiClient.get<PatientResponse>(
+      "/patients",
+      { params }
+    );
 
-      return response.data;
-    } catch {
-      return rejectWithValue("Failed to fetch patients");
-    }
+    return response.data;
+  } catch (error: unknown) {
+    return rejectWithValue(
+      getErrorMessage(error, "Failed to fetch patients.")
+    );
   }
-);
+});
 
+// Create a new patient.
 export const createPatient = createAsyncThunk<
   Patient,
   Omit<Patient, "id">,
@@ -66,10 +86,54 @@ export const createPatient = createAsyncThunk<
     );
 
     return response.data.data;
-  } catch {
-    return rejectWithValue("Failed to create patient");
+  } catch (error: unknown) {
+    return rejectWithValue(
+      getErrorMessage(error, "Failed to create patient.")
+    );
   }
 });
+
+// Update an existing patient.
+export const updatePatient = createAsyncThunk<
+  Patient,
+  UpdatePatientPayload,
+  { rejectValue: string }
+>(
+  "patients/updatePatient",
+  async ({ id, patientData }, { rejectWithValue }) => {
+    try {
+      const response = await apiClient.put<{ data: Patient }>(
+        `/patients/${id}`,
+        patientData
+      );
+
+      return response.data.data;
+    } catch (error: unknown) {
+      return rejectWithValue(
+        getErrorMessage(error, "Failed to update patient.")
+      );
+    }
+  }
+);
+
+// Delete an existing patient.
+export const deletePatient = createAsyncThunk<
+  number,
+  number,
+  { rejectValue: string }
+>(
+  "patients/deletePatient",
+  async (id, { rejectWithValue }) => {
+    try {
+      await apiClient.delete(`/patients/${id}`);
+      return id;
+    } catch (error: unknown) {
+      return rejectWithValue(
+        getErrorMessage(error, "Failed to delete patient.")
+      );
+    }
+  }
+);
 
 const patientSlice = createSlice({
   name: "patients",
@@ -91,7 +155,7 @@ const patientSlice = createSlice({
       })
       .addCase(fetchPatients.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.payload ?? "Something went wrong";
+        state.error = action.payload ?? "Something went wrong.";
       });
   },
 });

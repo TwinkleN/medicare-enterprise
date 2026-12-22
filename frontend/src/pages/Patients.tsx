@@ -18,19 +18,17 @@ import {
   Chip,
   Pagination,
   Button,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
   Alert,
   Snackbar,
+  Tooltip, IconButton
 } from "@mui/material";
 
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
-
+// Reusable patient form dialog.
+import PatientFormDialog from "../features/patients/components/PatientFormDialog";
 import { useAppDispatch, useAppSelector } from "../app/hooks";
-import { createPatient, fetchPatients } from "../features/patients/patientSlice";
+import { createPatient, fetchPatients, updatePatient, deletePatient } from "../features/patients/patientSlice";
 import type { Patient } from "../types/patient";
 // Patient form validation utilities and types.
 import {
@@ -42,13 +40,21 @@ import type {
   PatientFormErrors,
   PatientFormValues,
 } from "../features/patients/patientValidation";
+import ConfirmDialog from "../components/common/ConfirmDialog";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import DeleteIcon from "@mui/icons-material/Delete";
 
 function Patients() {
   const dispatch = useAppDispatch();
+  const [isDeleting, setIsDeleting] = useState(false);
   const [search, setSearch] = useState("");
   const [department, setDepartment] = useState("");
   const [status, setStatus] = useState("");
   const [openDialog, setOpenDialog] = useState(false);
+  // Tracks whether the form is creating or editing a patient.
+  const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
+  // Stores the patient selected for deletion.
+  const [deletingPatient, setDeletingPatient] = useState<Patient | null>(null);
   // Holds the values entered in the Add Patient form.
   const [formData, setFormData] = useState<PatientFormValues>({
     name: "",
@@ -104,6 +110,75 @@ function Patients() {
       })
     );
   };
+
+  // Opens the reusable form with the selected patient's existing details.
+  const handleEditPatient = (patient: Patient): void => {
+    setEditingPatient(patient);
+
+    setFormData({
+      name: patient.name,
+      age: String(patient.age),
+      gender: patient.gender,
+      department: patient.department,
+      status: patient.status,
+    });
+
+    // Clear validation errors from any previous form interaction.
+    setFormErrors({
+      name: "",
+      age: "",
+      gender: "",
+      department: "",
+    });
+
+    setOpenDialog(true);
+  };
+
+  // Deletes the selected patient after confirmation.
+  const handleDeletePatient = async (): Promise<void> => {
+    if (!deletingPatient || isDeleting) return;
+
+    setIsDeleting(true);
+
+    try {
+      await dispatch(deletePatient(deletingPatient.id)).unwrap();
+
+      const nextTotal = total - 1;
+      const nextTotalPages = Math.ceil(nextTotal / 10);
+      const nextPage = page > nextTotalPages
+        ? Math.max(1, nextTotalPages)
+        : page;
+
+      setDeletingPatient(null);
+
+      dispatch(
+        fetchPatients({
+          search: search.trim() || undefined,
+          department: department || undefined,
+          status: status || undefined,
+          page: nextPage,
+          limit: 10,
+        })
+      );
+
+      setNotification({
+        open: true,
+        message: "Patient deleted successfully.",
+        severity: "success",
+      });
+    } catch (error) {
+      setNotification({
+        open: true,
+        message: typeof error === "string"
+          ? error
+          : "Unable to delete patient. Please try again.",
+        severity: "error",
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   // Validates the current form values and updates field-level errors.
   const validateForm = (): boolean => {
     const errors = validatePatientForm(formData);
@@ -113,6 +188,38 @@ function Patients() {
     return isPatientFormValid(errors);
   };
 
+  // Updates a field and revalidates it only if it has already displayed an error.
+  const handleFieldChange = (
+    field: keyof PatientFormValues,
+    value: string
+  ): void => {
+    setFormData((previous) => ({
+      ...previous,
+      [field]: value,
+    }));
+
+    // Status does not have a field-level validation rule.
+    if (field === "status" || !formErrors[field]) {
+      return;
+    }
+
+    const errors = validatePatientForm({
+      ...formData,
+      [field]: value,
+    });
+
+    setFormErrors((previous) => ({
+      ...previous,
+      [field]: errors[field],
+    }));
+  };
+
+  // Validates a field when the user leaves it.
+  const handleFieldBlur = (
+    field: keyof PatientFormErrors
+  ): void => {
+    validateField(field, formData[field]);
+  };
   // Validates a single field when the user leaves it.
   const validateField = (
     field: keyof PatientFormErrors,
@@ -130,30 +237,39 @@ function Patients() {
       [field]: errors[field],
     }));
   };
-  // Handles patient form validation and API submission.
+
+  // Handles validation and submission for both creating and editing patients.
   const handleSubmit = async (): Promise<void> => {
-    // Validate all fields before making an API request.
-    // Validation errors are displayed directly below their fields.
     if (!validateForm()) {
       return;
     }
 
+    const patientData = {
+      name: formData.name.trim(),
+      age: Number(formData.age),
+      gender: formData.gender as Patient["gender"],
+      department: formData.department,
+      status: formData.status as Patient["status"],
+    };
+
     try {
-      // Submit the validated patient data to the backend.
-      await dispatch(
-        createPatient({
-          name: formData.name.trim(),
-          age: Number(formData.age),
-          gender: formData.gender as Patient["gender"],
-          department: formData.department,
-          status: formData.status as Patient["status"],
-        })
-      ).unwrap();
+      if (editingPatient) {
+        // Update the selected patient.
+        await dispatch(
+          updatePatient({
+            id: editingPatient.id,
+            patientData,
+          })
+        ).unwrap();
+      } else {
+        // Create a new patient.
+        await dispatch(createPatient(patientData)).unwrap();
+      }
 
-      // Close the dialog and reset the form after successful creation.
       setOpenDialog(false);
+      setEditingPatient(null);
 
-      // Reset the form after successful patient creation.
+      // Reset form values and validation errors.
       setFormData({
         name: "",
         age: "",
@@ -162,7 +278,6 @@ function Patients() {
         status: "Active",
       });
 
-      // Clear any previous validation errors.
       setFormErrors({
         name: "",
         age: "",
@@ -170,23 +285,33 @@ function Patients() {
         department: "",
       });
 
-      // Refresh the patient records.
-      dispatch(fetchPatients());
+      // Refresh the current patient list.
+      dispatch(
+        fetchPatients({
+          search: search.trim() || undefined,
+          department: department || undefined,
+          status: status || undefined,
+          page,
+          limit: 10,
+        })
+      );
 
-      // Show success notification only after successful creation.
       setNotification({
         open: true,
-        message: "Patient added successfully.",
+        message: editingPatient
+          ? "Patient updated successfully."
+          : "Patient added successfully.",
         severity: "success",
       });
     } catch (error) {
-      // API failures are reported through the Snackbar.
       setNotification({
         open: true,
         message:
           typeof error === "string"
             ? error
-            : "Unable to create patient. Please try again.",
+            : editingPatient
+              ? "Unable to update patient. Please try again."
+              : "Unable to create patient. Please try again.",
         severity: "error",
       });
     }
@@ -242,149 +367,51 @@ function Patients() {
         <Button
           variant="contained"
           startIcon={<AddIcon />}
-          onClick={() => setOpenDialog(true)}
+          onClick={() => {
+            setEditingPatient(null);
+            setFormData({
+              name: "",
+              age: "",
+              gender: "",
+              department: "",
+              status: "Active",
+            });
+            setFormErrors({
+              name: "",
+              age: "",
+              gender: "",
+              department: "",
+            });
+            setOpenDialog(true);
+          }}
         >
           Add Patient
         </Button>
       </Box>
-      <Dialog
+      <PatientFormDialog
         open={openDialog}
-        onClose={() => setOpenDialog(false)}
-        fullWidth
-        maxWidth="sm"
-      >
-        <DialogTitle>Add New Patient</DialogTitle>
-
-        <DialogContent>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
-            {/* Patient name field with inline validation. */}
-            <TextField
-              label="Patient Name"
-              fullWidth
-              required
-              value={formData.name}
-              error={Boolean(formErrors.name)}
-              helperText={formErrors.name}
-              onChange={(event) => {
-                const value = event.target.value;
-
-                setFormData((previous) => ({
-                  ...previous,
-                  name: value,
-                }));
-
-                // Clear the name error once the field becomes valid.
-                setFormErrors((previous) => ({
-                  ...previous,
-                  name: value.trim().length >= 2 ? "" : previous.name,
-                }));
-              }}
-            />
-
-            {/* Patient age field with inline validation. */}
-            <TextField
-              label="Age"
-              type="number"
-              fullWidth
-              required
-              value={formData.age}
-              error={Boolean(formErrors.age)}
-              helperText={formErrors.age}
-              slotProps={{
-                htmlInput: {
-                  min: 1,
-                  max: 120,
-                  step: 1,
-                },
-              }}
-              onChange={(event) => {
-                const value = event.target.value;
-
-                setFormData((previous) => ({
-                  ...previous,
-                  age: value,
-                }));
-
-                // Clear the age error once the entered value is valid.
-                const age = Number(value);
-                const isValid =
-                  value.trim() !== "" &&
-                  Number.isInteger(age) &&
-                  age >= 1 &&
-                  age <= 120;
-
-                setFormErrors((previous) => ({
-                  ...previous,
-                  age: isValid ? "" : previous.age,
-                }));
-              }}
-            />
-            {/* Gender selection with field-level validation. */}
-            <TextField
-              select
-              label="Gender"
-              fullWidth
-              required
-              value={formData.gender}
-              error={Boolean(formErrors.gender)}
-              helperText={formErrors.gender}
-              onBlur={() => validateField("gender", formData.gender)}
-              onChange={(event) => {
-                const value = event.target.value;
-
-                setFormData((previous) => ({ ...previous, gender: value }));
-                validateField("gender", value);
-              }}
-            >
-              <MenuItem value="" disabled>
-                Select Gender
-              </MenuItem>
-              <MenuItem value="Male">Male</MenuItem>
-              <MenuItem value="Female">Female</MenuItem>
-              <MenuItem value="Other">Other</MenuItem>
-            </TextField>
-
-            {/* Department selection with field-level validation. */}
-            <TextField
-              select
-              label="Department"
-              fullWidth
-              required
-              value={formData.department}
-              error={Boolean(formErrors.department)}
-              helperText={formErrors.department}
-              onBlur={() => validateField("department", formData.department)}
-              onChange={(event) => {
-                const value = event.target.value;
-
-                setFormData((previous) => ({
-                  ...previous,
-                  department: value,
-                }));
-
-                validateField("department", value);
-              }}
-            >
-              <MenuItem value="" disabled>
-                Select Department
-              </MenuItem>
-              <MenuItem value="Cardiology">Cardiology</MenuItem>
-              <MenuItem value="Neurology">Neurology</MenuItem>
-              <MenuItem value="Orthopedics">Orthopedics</MenuItem>
-            </TextField>
-          </Box>
-        </DialogContent>
-
-        <DialogActions sx={{ p: 3 }}>
-          <Button onClick={() => setOpenDialog(false)} color="inherit">
-            Cancel
-          </Button>
-
-          <Button variant="contained" onClick={handleSubmit}>
-            Save Patient
-          </Button>
-        </DialogActions>
-      </Dialog>
+        onClose={() => {
+          setOpenDialog(false);
+          setEditingPatient(null);
+        }}
+        formData={formData}
+        formErrors={formErrors}
+        onFieldChange={handleFieldChange}
+        onFieldBlur={handleFieldBlur}
+        onSubmit={handleSubmit}
+        title={editingPatient ? "Edit Patient" : "Add New Patient"}
+        submitLabel={editingPatient ? "Update Patient" : "Save Patient"}
+      />
+      <ConfirmDialog
+        open={Boolean(deletingPatient)}
+        title="Delete Patient"
+        message={`Are you sure you want to delete ${deletingPatient?.name ?? "this patient"}? This action cannot be undone.`}
+        confirmLabel="Delete Patient"
+        confirmColor="error"
+        loading={isDeleting}
+        onConfirm={handleDeletePatient}
+        onCancel={() => setDeletingPatient(null)}
+      />
       <Paper
         elevation={0}
         sx={{
@@ -485,6 +512,7 @@ function Patients() {
                   <TableCell>Gender</TableCell>
                   <TableCell>Department</TableCell>
                   <TableCell>Status</TableCell>
+                  <TableCell align="right">Actions</TableCell>
                 </TableRow>
               </TableHead>
 
@@ -503,12 +531,37 @@ function Patients() {
                         size="small"
                       />
                     </TableCell>
+                    <TableCell align="right">
+                      <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
+                        <Tooltip title="Edit patient">
+                          <IconButton
+                            color="primary"
+                            size="small"
+                            aria-label={`Edit ${patient.name}`}
+                            onClick={() => handleEditPatient(patient)}
+                          >
+                            <EditOutlinedIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+
+                        <Tooltip title="Delete patient">
+                          <IconButton
+                            color="error"
+                            size="small"
+                            aria-label={`Delete ${patient.name}`}
+                            onClick={() => setDeletingPatient(patient)}
+                          >
+                            <DeleteIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </Box>
+                    </TableCell>
                   </TableRow>
                 ))}
 
                 {patients.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} align="center">
+                    <TableCell colSpan={7} align="center">
                       No patients found.
                     </TableCell>
                   </TableRow>
